@@ -1,79 +1,69 @@
 # Quota Dial
 
-[简体中文](#简体中文) · [English](#english)
+**English** · [简体中文](https://github.com/Larrylcc/quota-dial/blob/main/README.zh-CN.md)
 
-## 简体中文
+**AI quota at a glance.** Keep your **Codex** and **Google Antigravity** usage right in the VS Code status bar — clean, adaptive to your plan, and always up to date.
 
-**AI 额度速览。** 在 VS Code 底部状态栏右侧查看 Codex 和 Google Antigravity 的剩余额度。开发者为 **larrylcc**。
+![Quota Dial status bar and hover tooltips](docs/images/hero-status-bar.png)
 
-- **Codex** 并列显示可用周期，例如 `Codex 5h 78% · 7d 42%`。
-- **Antigravity** 读到额度后才会出现，显示各额度周期中最低的剩余比例。悬停可查看每个模型组的周期明细和重置时间。
+## Highlights
 
-### 安装
+- **Adaptive Quota Windows, Zero Clutter** — Automatically displays whatever windows your subscription provides: both short-term (`5h`) and weekly (`7d`) side by side, or weekly-only when your tier has no `5h` cap. Crisp clock and calendar icons replace `5h`/`7d` text so the only numbers in the status bar are your quota percentages.
+- **Codex & Google Antigravity Side by Side** — Monitor both services independently. When Antigravity spans multiple model groups, the status bar highlights the tightest window per period while hovering reveals the full per-group breakdown and reset schedule.
+- **Remaining or Used Percentages** — Prefer seeing how much is left or how much you've spent? Switch anytime between **Remaining** (e.g., `84%`) and **Used** (e.g., `16%`) across the status bar, hover tooltips, and low-quota thresholds.
+- **Optional Status Bar Reset Times** — Stay minimalist (`Off`), reveal reset times automatically only when quota runs low (`<= 20%` remaining / `>= 80%` used), or show them `Always` in four formats: compact countdown `(3h) / (4d)`, detailed countdown `(3h12m) / (4d5h)`, time & date `(05:40) / (12/03)`, or time & weekday `(05:40) / (Thu)`.
+- **One-Click Refresh & Unified Control Hub** — Click either status bar item directly to refresh on demand. Hover for plan tier, exact reset timestamps, and a streamlined two-action footer (**Pause & Hide · Manage Services**).
+- **Localized & Lightweight** — Automatically follows VS Code's display language (English, 简体中文, 繁體中文), supports untrusted & virtual workspaces, and ships with zero runtime npm dependencies.
 
-从 0.2.1 或更早版本升级时，请先卸载旧扩展 `vibe-lab.codex-quota`。新版的扩展标识是 `larrylcc.codex-quota`，会继续读取已有的 `codexQuota.*` 用户设置。
+## Flexible Display Modes
 
-在桌面版 VS Code 的扩展面板中搜索 `@id:larrylcc.codex-quota` 并安装，或运行以下命令。[扩展市场页面](https://marketplace.visualstudio.com/items?itemName=larrylcc.codex-quota)
+Customize the status bar to match your subscription tier and workflow without crowding your editor:
 
-```powershell
-code --install-extension larrylcc.codex-quota
-```
+![Quota Dial display modes](docs/images/display-modes.png)
 
-如需离线安装，可从 GitHub 下载 VSIX，在扩展面板中选择「从 VSIX 安装」。安装后重载窗口即可应用新版。[下载 VSIX](https://github.com/Larrylcc/quota-dial/releases/latest)
+## Unified Manage Services Panel
 
-### 登录
+Run **Quota Dial: Manage Quota Services** from the Command Palette (available even when both services are paused) or click **Manage Services** in any tooltip to toggle providers, switch between **Remaining** and **Used** percentages, and configure reset times with clear active indicators:
 
-- **Codex** 在官方 Codex 扩展中使用 ChatGPT 登录，或在终端运行 `codex login`。Quota Dial 优先使用官方扩展自带的 Codex 程序，其次查找本机 Codex CLI，由本机 App Server 读取额度。[Codex 登录说明](https://learn.chatgpt.com/docs/auth)
-- **Antigravity** 安装 Google Antigravity CLI（`agy`）1.1.11 或更高版本。CLI 可沿用本机的 Antigravity 登录。需要登录时，在终端运行 `agy`。Quota Dial 通过 CLI 的 `/usage` 查询读取额度。[Google Antigravity 安装说明](https://antigravity.google/docs/getting-started?tab=cli) · [登录说明](https://antigravity.google/docs/install/) · [额度查询说明](https://antigravity.google/docs/cli/commands/usage)
+![Manage Quota Services panel and Reset Time submenu](docs/images/manage-services.png)
 
-界面自动跟随 VS Code 的显示语言，支持英文、简体中文和繁体中文。其他显示语言使用英文文案。在命令面板运行 `Configure Display Language`（配置显示语言）并按提示重启，即可切换。[VS Code 显示语言](https://code.visualstudio.com/docs/configure/locales)
+## Install
 
-### 刷新和设置
-
-两项额度在启动时分别查询。默认各自在查询完成后等待 60 秒再查。修改 VS Code 用户设置 `codexQuota.refreshIntervalSeconds` 可同时调整两者的间隔，单位为秒，保存后生效。
-
-点击任一状态栏项可立即查询对应的额度。命令面板也提供「刷新 Codex 剩余额度」和「刷新 Antigravity 剩余额度」。如果 Antigravity 暂无读数，手动刷新会提示原因。Codex App Server 发来的额度通知也会更新显示。悬停可查看上次成功更新时间，带警告图标的数值来自上次成功的查询。
-
-自定义安装路径可填写 `codexQuota.executablePath`（Codex）或 `codexQuota.antigravity.executablePath`（Antigravity）。请使用可执行文件的绝对路径。Windows 上分别填写 `codex.exe` 和 `agy.exe` 的路径。
-
-### 开发
-
-使用 Node.js 22 或更高版本运行 `npm test`。运行 `npm run package -- --out quota-dial-0.2.4.vsix` 生成 VSIX。在 VS Code 中打开此目录后按 `F5` 可打开扩展开发窗口。
-
-## English
-
-**AI quota at a glance.** See remaining Codex and Google Antigravity quota on the right side of the VS Code status bar. Developed by **larrylcc**.
-
-- **Codex** shows available windows side by side, as in `Codex 5h 78% · 7d 42%`.
-- **Antigravity** appears when quota data is available and shows the lowest remaining percentage across its quota windows. Hover for each model group's windows and reset times.
-
-### Install
-
-When upgrading from 0.2.1 or earlier, first uninstall `vibe-lab.codex-quota`. The new extension ID is `larrylcc.codex-quota` and it reads your existing `codexQuota.*` user settings.
-
-In the desktop VS Code Extensions view, search for `@id:larrylcc.codex-quota` and select **Install**, or run the following command. [Marketplace listing](https://marketplace.visualstudio.com/items?itemName=larrylcc.codex-quota)
+Search for `@id:larrylcc.codex-quota` in the VS Code Extensions view, visit the [VS Code Marketplace page](https://marketplace.visualstudio.com/items?itemName=larrylcc.codex-quota), or run:
 
 ```powershell
 code --install-extension larrylcc.codex-quota
 ```
 
-For an offline installation, download the VSIX from GitHub and choose **Install from VSIX** in the Extensions view. Reload the window after installing. [Download the VSIX](https://github.com/Larrylcc/quota-dial/releases/latest)
+For offline installation, download the latest `.vsix` from [GitHub Releases](https://github.com/Larrylcc/quota-dial/releases/latest) and run **Extensions: Install from VSIX...**, then reload the window.
 
-### Sign in
+> **Upgrading from `0.2.1` or earlier?** Uninstall the old `vibe-lab.codex-quota` extension first. The current ID is `larrylcc.codex-quota` and automatically reuses your existing `codexQuota.*` settings.
 
-- **Codex** Sign in with ChatGPT in the official Codex extension or run `codex login` in a terminal. Quota Dial looks for Codex in the official extension first, then in the locally installed CLI. The local Codex App Server reads the quota. [Codex sign-in documentation](https://learn.chatgpt.com/docs/auth)
-- **Antigravity** Install Google Antigravity CLI (`agy`) 1.1.11 or later. The CLI can reuse your local Antigravity sign-in. Run `agy` in a terminal if you need to sign in. Quota Dial reads quota through the CLI's `/usage` command. [Google Antigravity installation](https://antigravity.google/docs/getting-started?tab=cli) · [Sign-in documentation](https://antigravity.google/docs/install/) · [Model quota documentation](https://antigravity.google/docs/cli/commands/usage)
+## Sign In & Prerequisites
 
-The interface follows the VS Code display language and supports English, Simplified Chinese, and Traditional Chinese. Other display languages use English text. To switch languages, run **Configure Display Language** from the Command Palette and restart VS Code. [VS Code display language](https://code.visualstudio.com/docs/configure/locales)
+- **Codex** — Sign in with ChatGPT inside the official Codex extension or run `codex login` in a terminal. Quota Dial automatically checks the official extension's bundled Codex binary first, then your local Codex CLI, and reads quota from the local App Server. ([Codex Auth Docs](https://learn.chatgpt.com/docs/auth))
+- **Google Antigravity** — Install the Google Antigravity CLI (`agy`) `1.1.11` or later. The CLI reuses your local Antigravity sign-in (run `agy` in a terminal if sign-in is needed), and Quota Dial queries usage via `/usage`. ([CLI Install](https://antigravity.google/docs/getting-started?tab=cli) · [Sign-in](https://antigravity.google/docs/install/) · [Usage Command](https://antigravity.google/docs/cli/commands/usage))
 
-### Refresh and settings
+## Settings
 
-Quota Dial checks both quotas on startup. Each waits 60 seconds after its own query finishes before starting the next one. Change `codexQuota.refreshIntervalSeconds` in VS Code User Settings to set the interval in seconds for both.
+| Setting | Default | Description |
+| --- | --- | --- |
+| `codexQuota.codex.enabled` | `true` | Enable or pause Codex quota monitoring. |
+| `codexQuota.antigravity.enabled` | `true` | Enable or pause Google Antigravity quota monitoring (appears once data is available). |
+| `codexQuota.percentageMode` | `"remaining"` | Show `remaining` quota percentage or `used` quota percentage (`100 - remaining`). |
+| `codexQuota.statusBarResetTime` | `"off"` | When to show reset times in the status bar: `off`, `whenLow` (`<= 20%` left / `>= 80%` used), or `always`. |
+| `codexQuota.statusBarResetTimeFormat` | `"countdownCompact"` | Reset time style: `countdownCompact` `(3h)/(4d)`, `countdownDetailed` `(3h12m)/(4d5h)`, `timeDate` `(05:40)/(12/03)`, or `timeWeekday` `(05:40)/(Thu)`. |
+| `codexQuota.refreshIntervalSeconds` | `60` | Polling interval in seconds after each completed query. |
+| `codexQuota.executablePath` | `""` | Optional absolute path to a custom Codex executable (`codex.exe` on Windows). |
+| `codexQuota.antigravity.executablePath` | `""` | Optional absolute path to a custom Antigravity CLI executable (`agy.exe` on Windows). |
 
-Click either status bar item to check that quota immediately. The Command Palette offers **Refresh Codex Quota** and **Refresh Antigravity Quota**. A manual Antigravity refresh explains why its quota is unavailable when there's no reading. Notifications from the Codex App Server also update the display. Hover for the last successful update time. A warning icon marks the last successful reading after a failed query.
+## Develop
 
-For a custom installation, enter the absolute path of the executable in `codexQuota.executablePath` (Codex) or `codexQuota.antigravity.executablePath` (Antigravity). On Windows, use the path to `codex.exe` or `agy.exe`.
+Requires Node.js 22 or later:
 
-### Develop
+```powershell
+npm test
+npm run package -- --out quota-dial-0.3.3.vsix
+```
 
-Use Node.js 22 or later and run `npm test`. Run `npm run package -- --out quota-dial-0.2.4.vsix` to build the VSIX. Open this directory in VS Code and press `F5` to launch an extension development window.
+Open this folder in VS Code and press `F5` to launch an Extension Development Host.

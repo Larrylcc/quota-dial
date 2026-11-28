@@ -82,7 +82,7 @@ function parseAntigravityUsage(stdout) {
         period: typeof bucket.name === 'string' ? bucket.name.trim() : '',
         minutes: quotaDuration(bucket.window),
         remaining: Math.round(fraction * 100),
-        resetAt: Number.isFinite(resetAt) ? resetAt : null
+        resetAt: Number.isFinite(resetAt) && resetAt > 0 ? resetAt : null
       });
     }
   }
@@ -90,7 +90,15 @@ function parseAntigravityUsage(stdout) {
 }
 
 async function readAntigravityQuota(executable, signal, execute = runFile) {
-  const options = { cwd: homedir(), windowsHide: true, timeout: 10_000, maxBuffer: 1024 * 1024, signal };
+  const options = {
+    cwd: homedir(),
+    windowsHide: true,
+    // agy's background updater can open Windows Terminal even when agy itself is hidden.
+    env: { ...process.env, AGY_CLI_DISABLE_AUTO_UPDATE: 'true' },
+    timeout: 10_000,
+    maxBuffer: 1024 * 1024,
+    signal
+  };
   try {
     const { stdout: version } = await execute(executable, ['--version'], options);
     if (!supportsHeadlessUsage(version)) throw new AntigravityError('unsupported');

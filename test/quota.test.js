@@ -8,7 +8,35 @@ const { test } = require('node:test');
 const { AntigravityError, AntigravityMonitor, parseAntigravityUsage, readAntigravityQuota } = require('../src/antigravity');
 const { AppServer, CodexError } = require('../src/app-server');
 const { findCodexExecutable } = require('../src/codex-path');
-const { QuotaMonitor, quotaWindows, refreshIntervalMs, windowLabel } = require('../src/quota');
+const {
+  QuotaMonitor,
+  displayPercentage,
+  formatAccessibleQuota,
+  formatPlanName,
+  formatResetTime,
+  formatStatusQuota,
+  orderTooltipWindows,
+  quotaWindows,
+  refreshIntervalMs,
+  summarizeStatusWindows,
+  windowIcon,
+  windowLabel
+} = require('../src/quota');
+const { QuotaProvider } = require('../src/quota-provider');
+const {
+  ACTIVE_ICON,
+  INACTIVE_ICON,
+  MANAGE_PROVIDERS_COMMAND,
+  PERCENTAGE_MODE_SETTING,
+  PROVIDER_SPECS,
+  RESET_TIME_FORMAT_SETTING,
+  RESET_TIME_MODE_SETTING,
+  buildManageHubItems,
+  buildPercentageModeQuickPickItems,
+  buildResetTimeQuickPickItems,
+  buildTooltipActions,
+  diffResetTimeConfig
+} = require('../src/provider-controls');
 
 const CHATGPT_ACCOUNT = { account: { type: 'chatgpt', email: 'first@example.test', planType: 'plus' } };
 const SHORT_WINDOW = { windowDurationMins: 300, usedPercent: 22, resetsAt: 1795140000 };
@@ -59,6 +87,22 @@ test('Antigravity gates its read-only usage command on the CLI version', async (
   });
   assert.deepEqual(calls, [['--version'], ['--print', '/usage', '--output-format', 'json']]);
   assert.equal(windows.length, 3);
+});
+
+test('Antigravity quota checks suppress the CLI updater in both child processes', async () => {
+  const hostSetting = process.env.AGY_CLI_DISABLE_AUTO_UPDATE;
+  const calls = [];
+  await readAntigravityQuota('agy', undefined, async (_executable, args, options) => {
+    calls.push(options);
+    return { stdout: args[0] === '--version' ? '1.1.11' : AGY_REPORT };
+  });
+
+  assert.equal(calls.length, 2);
+  for (const { env, windowsHide } of calls) {
+    assert.equal(windowsHide, true);
+    assert.equal(env?.AGY_CLI_DISABLE_AUTO_UPDATE, 'true');
+  }
+  assert.equal(process.env.AGY_CLI_DISABLE_AUTO_UPDATE, hostSetting);
 });
 
 test('Antigravity reports a sign-in requirement without exposing command output', async () => {
@@ -126,6 +170,146 @@ test('quota periods are sorted by duration and show remaining percentages', () =
     { minutes: 10080, remaining: 42, resetAt: 1795744800000 }
   ]);
   assert.deepEqual([300, 10080, 90, null].map(windowLabel), ['5h', '7d', '90m', null]);
+  assert.deepEqual(
+    [
+      windowIcon(300),
+      windowIcon(10080),
+      windowIcon(90),
+      windowIcon(null, 'Monthly Limit'),
+      windowIcon(null, 'Session Limit'),
+      windowIcon(null, '')
+    ],
+    ['clock', 'calendar', 'clock', 'calendar', 'clock', 'dashboard']
+  );
+  assert.equal(formatPlanName('pro'), 'Pro');
+  assert.equal(formatPlanName('chatgpt_plus'), 'Chatgpt Plus');
+  assert.equal(formatPlanName(''), '');
+});
+
+test('status bar formats periods with digit-free icons and aggregates multi-group periods by minimum', () => {
+  const codexBoth = quotaWindows({ primary: LONG_WINDOW, secondary: SHORT_WINDOW });
+  assert.equal(formatStatusQuota(codexBoth), '$(clock) 78% · $(calendar) 42%');
+  assert.equal(formatAccessibleQuota(codexBoth, 'Quota'), '5h 78%, 7d 42%');
+
+  const codexWeeklyOnly = quotaWindows({ primary: null, secondary: LONG_WINDOW });
+  assert.equal(formatStatusQuota(codexWeeklyOnly), '$(calendar) 42%');
+  assert.equal(formatAccessibleQuota(codexWeeklyOnly, 'Quota'), '7d 42%');
+
+  const agyMultiGroup = [
+    { group: 'Gemini Models', period: 'Weekly Limit', minutes: 10080, remaining: 92, resetAt: 1796313938000 },
+    { group: 'Gemini Models', period: 'Five Hour Limit', minutes: 300, remaining: 84, resetAt: 1795888166000 },
+    { group: 'Claude and GPT models', period: 'Weekly Limit', minutes: 10080, remaining: 70, resetAt: null },
+    { group: 'Claude and GPT models', period: 'Five Hour Limit', minutes: 300, remaining: 100, resetAt: null }
+  ];
+  assert.deepEqual(summarizeStatusWindows(agyMultiGroup), [
+    { minutes: 300, period: 'Five Hour Limit', remaining: 84, resetAt: 1795888166000 },
+    { minutes: 10080, period: 'Weekly Limit', remaining: 70, resetAt: null }
+  ]);
+  assert.equal(formatStatusQuota(agyMultiGroup), '$(clock) 84% · $(calendar) 70%');
+  assert.equal(formatAccessibleQuota(agyMultiGroup, 'Quota'), '5h 84%, 7d 70%');
+  assert.deepEqual(
+    orderTooltipWindows(agyMultiGroup).map(({ group, minutes }) => [group, minutes]),
+    [
+      ['Gemini Models', 300],
+      ['Gemini Models', 10080],
+      ['Claude and GPT models', 300],
+      ['Claude and GPT models', 10080]
+    ]
+  );
+
+  const agyWeeklyOnly = agyMultiGroup.filter(({ minutes }) => minutes === 10080);
+  assert.equal(formatStatusQuota(agyWeeklyOnly), '$(calendar) 70%');
+
+  const tiedRemaining = [
+    { group: 'Claude', period: 'Five Hour Limit', minutes: 300, remaining: 0, resetAt: null },
+    { group: 'Gemini', period: 'Five Hour Limit', minutes: 300, remaining: 0, resetAt: 1795888166000 },
+    { group: 'Other', period: 'Five Hour Limit', minutes: 300, remaining: 0, resetAt: 1795889999000 }
+  ];
+  assert.equal(summarizeStatusWindows(tiedRemaining)[0].resetAt, 1795888166000);
+});
+
+test('optional status bar reset times support countdown, clock/date, weekday and low-only modes', () => {
+  const now = new Date(2026, 10, 29, 2, 0, 0).getTime(); // Nov 29, 2026 02:00 local
+  const in30s = now + 30_000;
+  const in45m = now + 45 * 60_000;
+  const in3h12m = now + (3 * 60 + 12) * 60_000; // 05:12 local
+  const in3hExact = now + 3 * 60 * 60_000;
+  const in4d5h = now + (4 * 24 + 5) * 60 * 60_000; // Dec 3, 2026 07:00 local (Thu)
+  const in10d = now + 10 * 24 * 60 * 60_000; // Dec 9, 2026
+
+  assert.equal(formatResetTime(null, 'countdownCompact', { now }), '');
+  assert.equal(formatResetTime(now - 1000, 'countdownCompact', { now }), '0m');
+  assert.equal(formatResetTime(in30s, 'countdownCompact', { now }), '<1m');
+  assert.equal(formatResetTime(in45m, 'countdownCompact', { now }), '45m');
+  assert.equal(formatResetTime(in3h12m, 'countdownCompact', { now }), '3h');
+  assert.equal(formatResetTime(in4d5h, 'countdownCompact', { now }), '4d');
+
+  assert.equal(formatResetTime(in45m, 'countdownDetailed', { now }), '45m');
+  assert.equal(formatResetTime(in3h12m, 'countdownDetailed', { now }), '3h12m');
+  assert.equal(formatResetTime(in3hExact, 'countdownDetailed', { now }), '3h');
+  assert.equal(formatResetTime(in4d5h, 'countdownDetailed', { now }), '4d5h');
+
+  assert.equal(formatResetTime(in3h12m, 'timeDate', { now }), '05:12');
+  assert.equal(formatResetTime(in4d5h, 'timeDate', { now }), '12/03');
+
+  assert.equal(formatResetTime(in3h12m, 'timeWeekday', { now, locale: 'en' }), '05:12');
+  assert.equal(formatResetTime(in4d5h, 'timeWeekday', { now, locale: 'en' }), 'Thu');
+  assert.equal(formatResetTime(in10d, 'timeWeekday', { now, locale: 'en' }), '12/09');
+
+  const mixed = [
+    { minutes: 300, remaining: 18, resetAt: in3h12m },
+    { minutes: 10080, remaining: 75, resetAt: in4d5h }
+  ];
+  assert.equal(formatStatusQuota(mixed, { resetTimeMode: 'off', now }), '$(clock) 18% · $(calendar) 75%');
+  assert.equal(
+    formatStatusQuota(mixed, { resetTimeMode: 'whenLow', resetTimeFormat: 'countdownDetailed', now }),
+    '$(clock) 18% (3h12m) · $(calendar) 75%'
+  );
+  assert.equal(
+    formatStatusQuota(mixed, { resetTimeMode: 'always', resetTimeFormat: 'countdownCompact', now }),
+    '$(clock) 18% (3h) · $(calendar) 75% (4d)'
+  );
+  assert.equal(
+    formatStatusQuota(mixed, { resetTimeMode: 'always', resetTimeFormat: 'timeDate', now }),
+    '$(clock) 18% (05:12) · $(calendar) 75% (12/03)'
+  );
+  assert.equal(
+    formatAccessibleQuota(mixed, 'Quota', { resetTimeMode: 'always', resetTimeFormat: 'timeWeekday', now, locale: 'en' }),
+    '5h 18% (05:12), 7d 75% (Thu)'
+  );
+
+  // Used percentage mode converts remaining -> used while keeping low-quota threshold aligned (>= 80% used).
+  assert.equal(displayPercentage(84, 'remaining'), 84);
+  assert.equal(displayPercentage(84, 'used'), 16);
+  assert.equal(
+    formatStatusQuota(mixed, { percentageMode: 'used', resetTimeMode: 'whenLow', resetTimeFormat: 'countdownDetailed', now }),
+    '$(clock) 82% (3h12m) · $(calendar) 25%'
+  );
+  assert.equal(
+    formatAccessibleQuota(mixed, 'Quota', { percentageMode: 'used', resetTimeMode: 'always', resetTimeFormat: 'countdownCompact', now }),
+    '5h 82% (3h), 7d 25% (4d)'
+  );
+});
+
+test('Unix epoch zero reset times are treated as unavailable', () => {
+  const epochReport = JSON.stringify({
+    status: 'SUCCESS',
+    num_turns: 0,
+    command: {
+      name: 'usage',
+      data: {
+        groups: [{ name: 'Claude and GPT models', buckets: [
+          { name: 'Weekly Limit', window: 'weekly', remaining_fraction: 1, reset_time: '1970-01-01T00:00:00Z' }
+        ] }]
+      }
+    }
+  });
+  assert.deepEqual(parseAntigravityUsage(epochReport), [
+    { group: 'Claude and GPT models', period: 'Weekly Limit', minutes: 10080, remaining: 100, resetAt: null }
+  ]);
+  assert.deepEqual(quotaWindows({ primary: { ...LONG_WINDOW, resetsAt: 0 } }), [
+    { minutes: 10080, remaining: 42, resetAt: null }
+  ]);
 });
 
 test('Chinese translations cover the manifest and runtime messages with matching placeholders', () => {
@@ -177,6 +361,416 @@ function mockRefreshClock(t) {
     t.mock.timers.tick(milliseconds);
   };
 }
+
+test('each quota has its own enabled-by-default setting and refresh command', () => {
+  const { configuration, commands } = require('../package.json').contributes;
+  for (const [provider, command] of [['codex', 'codexQuota.refresh'], ['antigravity', 'codexQuota.refreshAntigravity']]) {
+    const key = `codexQuota.${provider}.enabled`;
+    const setting = configuration.properties[key];
+    assert.equal(setting.type, 'boolean');
+    assert.equal(setting.default, true);
+    assert.equal(setting.scope, 'application');
+    assert.equal(commands.find(entry => entry.command === command).enablement, `config.${key}`);
+  }
+  const manage = commands.find(entry => entry.command === MANAGE_PROVIDERS_COMMAND);
+  assert.ok(manage);
+  assert.equal(manage.enablement, undefined);
+  assert.equal(configuration.properties[`codexQuota.${PERCENTAGE_MODE_SETTING}`].default, 'remaining');
+  assert.deepEqual(configuration.properties[`codexQuota.${PERCENTAGE_MODE_SETTING}`].enum, ['remaining', 'used']);
+  assert.equal(configuration.properties[`codexQuota.${RESET_TIME_MODE_SETTING}`].default, 'off');
+  assert.deepEqual(configuration.properties[`codexQuota.${RESET_TIME_MODE_SETTING}`].enum, ['off', 'whenLow', 'always']);
+  assert.deepEqual(configuration.properties[`codexQuota.${RESET_TIME_FORMAT_SETTING}`].enum, [
+    'countdownCompact', 'countdownDetailed', 'timeDate', 'timeWeekday'
+  ]);
+});
+
+test('unified Manage Services hub and submenus clearly mark active selections without duplication', () => {
+  const hubItems = buildManageHubItems(
+    {
+      enabled: { codex: true, antigravity: false },
+      percentageMode: 'used',
+      resetTime: { mode: 'whenLow', format: 'timeWeekday' }
+    },
+    {
+      sections: { services: 'Services', display: 'Display' },
+      enabled: 'Enabled',
+      disabled: 'Disabled',
+      percentageMode: 'Percentage Mode',
+      percentageModes: { remaining: 'Remaining', used: 'Used' },
+      resetTime: 'Reset Time',
+      modes: { always: 'Always Show', whenLow: 'Only When High (>= 80%)', off: 'Off' },
+      formats: {
+        countdownCompact: 'Compact',
+        countdownDetailed: 'Detailed',
+        timeDate: 'Date',
+        timeWeekday: 'Time & Weekday'
+      },
+      current: 'Current'
+    },
+    -1
+  );
+  const selectableHub = hubItems.filter((entry) => entry.kind !== -1);
+  assert.deepEqual(
+    selectableHub.map((entry) => [entry.action, entry.label, entry.description]),
+    [
+      ['toggleProvider', `$(${ACTIVE_ICON}) Codex`, 'Enabled'],
+      ['toggleProvider', `$(${INACTIVE_ICON}) Antigravity`, 'Disabled'],
+      ['openPercentageMode', '$(pie-chart) Percentage Mode', 'Current: Used'],
+      ['openResetTime', '$(clock) Reset Time', 'Current: Only When High (>= 80%) · Time & Weekday']
+    ]
+  );
+
+  const pctItems = buildPercentageModeQuickPickItems('used', {
+    modes: { remaining: 'Remaining', used: 'Used' },
+    descriptions: { remaining: '84% left', used: '16% used' },
+    current: 'Current'
+  });
+  assert.deepEqual(pctItems.map((entry) => [entry.value, entry.active, entry.label, entry.description]), [
+    ['remaining', false, `$(${INACTIVE_ICON}) Remaining`, '84% left'],
+    ['used', true, `$(${ACTIVE_ICON}) Used`, '[Current] · 16% used']
+  ]);
+
+  const resetItems = buildResetTimeQuickPickItems(
+    { mode: 'whenLow', format: 'timeDate' },
+    {
+      sections: { when: 'When to Show', format: 'Format' },
+      modes: { always: 'Always Show', whenLow: 'Only When Low', off: 'Off' },
+      modeDescriptions: { always: 'Every window', whenLow: 'Low only', off: 'Percentages only' },
+      formats: {
+        countdownCompact: 'Compact',
+        countdownDetailed: 'Detailed',
+        timeDate: 'Date',
+        timeWeekday: 'Weekday'
+      },
+      examples: {
+        countdownCompact: '(3h) / (4d)',
+        countdownDetailed: '(3h12m) / (4d5h)',
+        timeDate: '(05:40) / (12/03)',
+        timeWeekday: '(05:40) / (Thu)'
+      },
+      current: 'Current'
+    },
+    -1
+  );
+  const selectable = resetItems.filter((entry) => entry.kind !== -1);
+  assert.equal(selectable.length, 7);
+  assert.deepEqual(
+    selectable.filter((entry) => entry.active).map((entry) => [entry.setting, entry.value, entry.label, entry.description]),
+    [
+      ['mode', 'whenLow', `$(${ACTIVE_ICON}) Only When Low`, '[Current] · Low only'],
+      ['format', 'timeDate', `$(${ACTIVE_ICON}) Date`, '[Current] · (05:40) / (12/03)']
+    ]
+  );
+
+  assert.deepEqual(diffResetTimeConfig({ mode: 'whenLow', format: 'timeDate' }, undefined), []);
+  assert.deepEqual(diffResetTimeConfig({ mode: 'whenLow', format: 'timeDate' }, { setting: 'mode', value: 'whenLow' }), []);
+  assert.deepEqual(diffResetTimeConfig({ mode: 'whenLow', format: 'timeDate' }, { setting: 'mode', value: 'off' }), [
+    { settingKey: RESET_TIME_MODE_SETTING, value: 'off' }
+  ]);
+  assert.deepEqual(diffResetTimeConfig({ mode: 'off', format: 'countdownCompact' }, { setting: 'format', value: 'countdownDetailed' }), [
+    { settingKey: RESET_TIME_MODE_SETTING, value: 'always' },
+    { settingKey: RESET_TIME_FORMAT_SETTING, value: 'countdownDetailed' }
+  ]);
+  assert.deepEqual(diffResetTimeConfig({ mode: 'always', format: 'timeDate' }, { setting: 'format', value: 'timeWeekday' }), [
+    { settingKey: RESET_TIME_FORMAT_SETTING, value: 'timeWeekday' }
+  ]);
+});
+
+test('tooltip action bar keeps only Pause & Hide and Manage Services', () => {
+  const codexActions = buildTooltipActions(PROVIDER_SPECS.codex, {
+    pauseAndHide: 'Pause & Hide',
+    manage: 'Manage Services'
+  });
+  assert.equal(
+    codexActions.markdown,
+    '[Pause & Hide](command:codexQuota.disableCodex) · [Manage Services](command:codexQuota.manageProviders)'
+  );
+  assert.deepEqual(codexActions.allowedCommands, [
+    'codexQuota.disableCodex',
+    'codexQuota.manageProviders'
+  ]);
+
+  const agyActions = buildTooltipActions(PROVIDER_SPECS.antigravity, {
+    pauseAndHide: 'Pause [Hide]',
+    manage: 'Manage Services'
+  });
+  assert.equal(
+    agyActions.markdown,
+    '[Pause \\[Hide\\]](command:codexQuota.disableAntigravity) · [Manage Services](command:codexQuota.manageProviders)'
+  );
+  assert.deepEqual(agyActions.allowedCommands, [
+    'codexQuota.disableAntigravity',
+    'codexQuota.manageProviders'
+  ]);
+});
+
+test('extension commands update global settings via unified Manage panel, tooltip pause and Undo toast', async (t) => {
+  const Module = require('node:module');
+  const values = new Map([['codex.enabled', true], ['antigravity.enabled', true]]);
+  const updates = [];
+  const commands = new Map();
+  const statusItems = [];
+  const warnings = [];
+  const executedCommands = [];
+  const quickPicks = [];
+  let toastChoice;
+  let warningChoice;
+  let updateError;
+  const configListeners = [];
+  const BACK_BUTTON = { iconPath: 'arrow-left' };
+
+  class FakeMarkdownString {
+    constructor() { this.value = ''; }
+    appendText(text) { this.value += text; return this; }
+    appendMarkdown(text) { this.value += text; return this; }
+  }
+
+  function createFakeQuickPick() {
+    const emitter = new EventEmitter();
+    const qp = {
+      title: '',
+      placeholder: '',
+      value: '',
+      items: [],
+      buttons: [],
+      activeItems: [],
+      selectedItems: [],
+      disposed: false,
+      show() { this.shown = true; },
+      hide() { emitter.emit('hide'); },
+      dispose() { this.disposed = true; },
+      onDidAccept: (fn) => { emitter.on('accept', fn); return { dispose() { emitter.off('accept', fn); } }; },
+      onDidTriggerButton: (fn) => { emitter.on('button', fn); return { dispose() { emitter.off('button', fn); } }; },
+      onDidHide: (fn) => { emitter.on('hide', fn); return { dispose() { emitter.off('hide', fn); } }; },
+      acceptItem(predicate) {
+        const match = this.items.find(predicate);
+        assert.ok(match, 'expected QuickPick item to exist');
+        this.selectedItems = [match];
+        emitter.emit('accept');
+      },
+      clickBack() {
+        emitter.emit('button', BACK_BUTTON);
+      }
+    };
+    quickPicks.push(qp);
+    return qp;
+  }
+
+  const fakeVscode = {
+    env: { language: 'en' },
+    l10n: { t: (msg, ...args) => msg.replace(/\{(\d+)\}/g, (_, i) => String(args[Number(i)])) },
+    MarkdownString: FakeMarkdownString,
+    QuickPickItemKind: { Separator: -1 },
+    QuickInputButtons: { Back: BACK_BUTTON },
+    StatusBarAlignment: { Right: 2 },
+    ConfigurationTarget: { Global: 1 },
+    extensions: { getExtension: () => undefined },
+    workspace: {
+      getConfiguration: () => ({
+        get: (key, fallback) => (values.has(key) ? values.get(key) : fallback),
+        inspect: (key) => (key.endsWith('executablePath') ? { globalValue: 'disabled-in-test' } : {}),
+        update: async (key, value, target) => {
+          if (updateError) throw updateError;
+          updates.push({ key, value, target });
+          values.set(key, value);
+          const event = { affectsConfiguration: (section) => section === 'codexQuota' || section === `codexQuota.${key}` };
+          for (const listener of configListeners) listener(event);
+        }
+      }),
+      onDidChangeConfiguration: (listener) => {
+        configListeners.push(listener);
+        return { dispose() {} };
+      }
+    },
+    window: {
+      createStatusBarItem: (id) => {
+        const item = { id, visible: false, show() { this.visible = true; }, hide() { this.visible = false; }, dispose() {} };
+        statusItems.push(item);
+        return item;
+      },
+      createQuickPick: createFakeQuickPick,
+      showInformationMessage: async () => toastChoice,
+      showWarningMessage: async (message, ...actions) => {
+        warnings.push({ message, actions });
+        return warningChoice;
+      },
+      showErrorMessage: async () => undefined
+    },
+    commands: {
+      registerCommand: (id, handler) => {
+        commands.set(id, handler);
+        return { dispose() {} };
+      },
+      executeCommand: (id, ...args) => {
+        executedCommands.push(id);
+        return commands.get(id)?.(...args);
+      }
+    }
+  };
+
+  const originalLoad = Module._load;
+  const extensionPath = require.resolve('../src/extension');
+  delete require.cache[extensionPath];
+  Module._load = (request, parent, isMain) => (request === 'vscode' ? fakeVscode : originalLoad(request, parent, isMain));
+  t.after(async () => {
+    Module._load = originalLoad;
+    const loaded = require.cache[extensionPath]?.exports;
+    if (loaded?.deactivate) await loaded.deactivate();
+    delete require.cache[extensionPath];
+  });
+
+  const extension = require('../src/extension');
+  extension.activate({ subscriptions: [], extension: { packageJSON: { version: '0.3.2' } } });
+
+  const codexItem = statusItems.find((entry) => entry.id === 'codexQuota');
+  assert.equal(codexItem.visible, true);
+  assert.deepEqual(codexItem.tooltip.isTrusted, {
+    enabledCommands: ['codexQuota.disableCodex', 'codexQuota.manageProviders']
+  });
+  assert.match(codexItem.tooltip.value, /\[Pause & Hide\]\(command:codexQuota\.disableCodex\)/);
+  assert.doesNotMatch(codexItem.tooltip.value, /Refresh Now/);
+  assert.doesNotMatch(codexItem.tooltip.value, /configureResetTime/);
+
+  // Tooltip pause hides Codex and Undo restores it.
+  toastChoice = 'Undo';
+  await commands.get('codexQuota.disableCodex')();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(updates, [
+    { key: 'codex.enabled', value: false, target: 1 },
+    { key: 'codex.enabled', value: true, target: 1 }
+  ]);
+  assert.equal(codexItem.visible, true);
+
+  // Unified Manage Services hub toggles services, switches percentage mode, and configures reset time with active focus.
+  updates.length = 0;
+  const flush = () => new Promise((resolve) => setImmediate(resolve));
+  const panelPromise = commands.get(MANAGE_PROVIDERS_COMMAND)();
+  const qp = quickPicks.at(-1);
+  assert.equal(qp.shown, true);
+
+  qp.acceptItem((entry) => entry.action === 'toggleProvider' && entry.id === 'codex');
+  await flush();
+  assert.equal(codexItem.visible, false);
+
+  qp.acceptItem((entry) => entry.action === 'toggleProvider' && entry.id === 'codex');
+  await flush();
+  assert.equal(codexItem.visible, true);
+
+  qp.acceptItem((entry) => entry.action === 'openPercentageMode');
+  await flush();
+  assert.equal(qp.activeItems[0]?.value, 'remaining');
+  qp.acceptItem((entry) => entry.setting === 'percentageMode' && entry.value === 'used');
+  await flush();
+  assert.equal(qp.activeItems[0]?.value, 'used');
+
+  qp.clickBack();
+  qp.acceptItem((entry) => entry.action === 'openResetTime');
+  await flush();
+  assert.equal(qp.activeItems[0]?.setting, 'mode');
+  assert.equal(qp.activeItems[0]?.value, 'off');
+  qp.acceptItem((entry) => entry.setting === 'mode' && entry.value === 'whenLow');
+  await flush();
+  assert.equal(qp.activeItems[0]?.value, 'whenLow');
+  assert.match(qp.activeItems[0]?.description, /^\[Current\]/);
+
+  qp.clickBack();
+  assert.match(qp.items.find((entry) => entry.action === 'openResetTime').description, /Only When High/);
+  qp.hide();
+  await panelPromise;
+  assert.equal(qp.disposed, true);
+  assert.deepEqual(updates, [
+    { key: 'codex.enabled', value: false, target: 1 },
+    { key: 'codex.enabled', value: true, target: 1 },
+    { key: PERCENTAGE_MODE_SETTING, value: 'used', target: 1 },
+    { key: RESET_TIME_MODE_SETTING, value: 'whenLow', target: 1 }
+  ]);
+
+  // Re-opening Reset Time focuses the active whenLow item directly.
+  const reopenPromise = commands.get(MANAGE_PROVIDERS_COMMAND)();
+  const qp2 = quickPicks.at(-1);
+  qp2.acceptItem((entry) => entry.action === 'openResetTime');
+  await flush();
+  assert.equal(qp2.activeItems[0]?.setting, 'mode');
+  assert.equal(qp2.activeItems[0]?.value, 'whenLow');
+  qp2.hide();
+  await reopenPromise;
+
+  // If settings are not yet registered after an extension-host-only reload, Pause & Hide still takes effect immediately and offers Reload Window.
+  updateError = new Error('Unable to write to User Settings because codexQuota.codex.enabled is not a registered configuration.');
+  warningChoice = 'Reload Window';
+  await commands.get('codexQuota.disableCodex')();
+  await flush();
+  assert.equal(codexItem.visible, false);
+  assert.equal(warnings.length, 1);
+  assert.deepEqual(warnings[0].actions, ['Reload Window']);
+  assert.equal(executedCommands.includes('workbench.action.reloadWindow'), true);
+});
+
+test('disabling Codex closes its server and ignores timers, commands and late notifications', async (t) => {
+  const advance = mockRefreshClock(t);
+  const servers = [];
+  const states = [];
+  const provider = new QuotaProvider(interval => new QuotaMonitor(notify => {
+    const server = fakeServer(notify, () => ({ rateLimits: SNAPSHOT }));
+    servers.push(server);
+    return server;
+  }, status => states.push(status.state), interval), () => states.push('hidden'));
+  t.after(() => provider.stop());
+  const off = { enabled: false, intervalMs: 1000, executableChanged: true };
+  const on = { enabled: true, intervalMs: 1000 };
+
+  await provider.configure(off);
+  await provider.refresh();
+  assert.equal(servers.length, 0);
+  await provider.configure(on);
+  await provider.configure(off);
+  assert.equal(servers[0].closed, true);
+  await servers[0].onNotification('account/rateLimits/updated', { rateLimits: SNAPSHOT });
+  await provider.configure(off);
+  await provider.refresh();
+  advance(5000);
+  assert.equal(servers.length, 1);
+  assert.deepEqual(states, ['ready', 'hidden']);
+
+  await provider.configure(on);
+  assert.equal(servers.length, 2);
+  assert.deepEqual(states, ['ready', 'hidden', 'ready']);
+});
+
+test('switching Antigravity off and on during a query discards the old result', async (t) => {
+  const advance = mockRefreshClock(t);
+  const first = Promise.withResolvers();
+  const signals = [];
+  const states = [];
+  const provider = new QuotaProvider(interval => new AntigravityMonitor(signal => {
+    signals.push(signal);
+    return signals.length === 1 ? first.promise : Promise.resolve(parseAntigravityUsage(AGY_REPORT));
+  }, status => states.push(status.state), interval), () => states.push('hidden'));
+  t.after(() => {
+    first.resolve([]);
+    return provider.stop();
+  });
+  const on = { enabled: true, intervalMs: 1000 };
+  const off = { enabled: false, intervalMs: 1000 };
+
+  const pending = provider.configure(on);
+  const manual = provider.refresh();
+  const stopping = provider.configure(off);
+  assert.equal(signals[0].aborted, true);
+  await provider.refresh();
+  assert.equal(signals.length, 1);
+  await provider.configure(on);
+  first.resolve([]);
+  await Promise.all([pending, stopping]);
+  assert.equal(await manual, undefined);
+  assert.deepEqual(states, ['hidden', 'ready']);
+
+  advance(1000);
+  assert.equal(signals.length, 3);
+  await provider.configure(off);
+  advance(5000);
+  assert.equal(signals.length, 3);
+});
 
 test('changing the interval reschedules from the previous completion on the same connection', async (t) => {
   const advance = mockRefreshClock(t);

@@ -1,4 +1,6 @@
 .vscode/**
 .gitignore
 test/**
+docs/**
+README.zh-CN.md
 *.vsix

@@ -4,7 +4,7 @@
   "description": "%extension.description%",
   "publisher": "larrylcc",
   "author": { "name": "larrylcc" },
-  "version": "0.2.4",
+  "version": "0.3.3",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -15,6 +15,11 @@
     "vscode": "^1.96.0"
   },
   "categories": ["Other"],
+  "keywords": ["codex", "antigravity", "quota", "usage", "status bar"],
+  "galleryBanner": {
+    "color": "#090d1a",
+    "theme": "dark"
+  },
   "icon": "LOGO.png",
   "main": "./src/extension.js",
   "l10n": "./l10n",
@@ -27,17 +32,71 @@
   "contributes": {
     "commands": [
       {
+        "command": "codexQuota.manageProviders",
+        "title": "%command.manageProviders.title%"
+      },
+      {
         "command": "codexQuota.refresh",
-        "title": "%command.refresh.title%"
+        "title": "%command.refresh.title%",
+        "enablement": "config.codexQuota.codex.enabled"
       },
       {
         "command": "codexQuota.refreshAntigravity",
-        "title": "%command.refreshAntigravity.title%"
+        "title": "%command.refreshAntigravity.title%",
+        "enablement": "config.codexQuota.antigravity.enabled"
       }
     ],
     "configuration": {
       "title": "%extension.displayName%",
       "properties": {
+        "codexQuota.codex.enabled": {
+          "type": "boolean",
+          "default": true,
+          "scope": "application",
+          "description": "%configuration.codexEnabled.description%"
+        },
+        "codexQuota.antigravity.enabled": {
+          "type": "boolean",
+          "default": true,
+          "scope": "application",
+          "description": "%configuration.antigravityEnabled.description%"
+        },
+        "codexQuota.percentageMode": {
+          "type": "string",
+          "enum": ["remaining", "used"],
+          "enumDescriptions": [
+            "%configuration.percentageMode.remaining%",
+            "%configuration.percentageMode.used%"
+          ],
+          "default": "remaining",
+          "scope": "application",
+          "description": "%configuration.percentageMode.description%"
+        },
+        "codexQuota.statusBarResetTime": {
+          "type": "string",
+          "enum": ["off", "whenLow", "always"],
+          "enumDescriptions": [
+            "%configuration.statusBarResetTime.off%",
+            "%configuration.statusBarResetTime.whenLow%",
+            "%configuration.statusBarResetTime.always%"
+          ],
+          "default": "off",
+          "scope": "application",
+          "description": "%configuration.statusBarResetTime.description%"
+        },
+        "codexQuota.statusBarResetTimeFormat": {
+          "type": "string",
+          "enum": ["countdownCompact", "countdownDetailed", "timeDate", "timeWeekday"],
+          "enumDescriptions": [
+            "%configuration.statusBarResetTimeFormat.countdownCompact%",
+            "%configuration.statusBarResetTimeFormat.countdownDetailed%",
+            "%configuration.statusBarResetTimeFormat.timeDate%",
+            "%configuration.statusBarResetTimeFormat.timeWeekday%"
+          ],
+          "default": "countdownCompact",
+          "scope": "application",
+          "description": "%configuration.statusBarResetTimeFormat.description%"
+        },
         "codexQuota.refreshIntervalSeconds": {
           "type": "integer",
           "default": 60,
