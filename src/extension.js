@@ -274,7 +274,7 @@ function activate(context) {
     const configuredPath = configuredExecutablePath(ANTIGRAVITY_EXECUTABLE_SETTING);
     const executable = findAntigravityExecutable({ configuredPath });
     if (!executable) throw new AntigravityError(configuredPath ? 'invalid-path' : 'not-installed');
-    return readAntigravityQuota(executable, signal);
+    return readAntigravityQuota(executable, signal, undefined, vscode.workspace.getConfiguration('http'));
   };
   antigravity = new QuotaProvider(
     (interval) => new AntigravityMonitor(queryAntigravity, publishAntigravity, interval),

@@ -44,6 +44,8 @@ code --install-extension larrylcc.codex-quota
 - **Codex** — 在官方 Codex 扩展中使用 ChatGPT 登录，或在终端执行 `codex login`。Quota Dial 优先使用官方扩展自带的 Codex 可执行文件，其次查找本机 Codex CLI，通过本机 App Server 读取额度。（[Codex 登录文档](https://learn.chatgpt.com/docs/auth)）
 - **Google Antigravity** — 安装 Google Antigravity CLI（`agy`）`1.1.11` 或更高版本。CLI 可沿用本机 Antigravity 登录（如需登录请在终端运行 `agy`），Quota Dial 通过 `/usage` 读取额度。（[安装说明](https://antigravity.google/docs/getting-started?tab=cli) · [登录说明](https://antigravity.google/docs/install/) · [额度查询说明](https://antigravity.google/docs/cli/commands/usage)）
 
+在 WSL 窗口中，Quota Dial 会调用 Windows 上的 Antigravity CLI。如果 CLI 需要代理，在 VS Code 的本地用户设置中填写 `http.proxy`，下次查询额度时就会生效。
+
 ## 设置项说明
 
 | 设置项 | 默认值 | 说明 |
@@ -63,7 +65,7 @@ code --install-extension larrylcc.codex-quota
 
 ```powershell
 npm test
-npm run package -- --out quota-dial-0.3.3.vsix
+npm run package -- --out quota-dial-0.3.4.vsix
 ```
 
 在 VS Code 中打开此目录后按 `F5` 可启动扩展开发宿主窗口。

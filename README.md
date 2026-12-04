@@ -44,6 +44,8 @@ For offline installation, download the latest `.vsix` from [GitHub Releases](htt
 - **Codex** — Sign in with ChatGPT inside the official Codex extension or run `codex login` in a terminal. Quota Dial automatically checks the official extension's bundled Codex binary first, then your local Codex CLI, and reads quota from the local App Server. ([Codex Auth Docs](https://learn.chatgpt.com/docs/auth))
 - **Google Antigravity** — Install the Google Antigravity CLI (`agy`) `1.1.11` or later. The CLI reuses your local Antigravity sign-in (run `agy` in a terminal if sign-in is needed), and Quota Dial queries usage via `/usage`. ([CLI Install](https://antigravity.google/docs/getting-started?tab=cli) · [Sign-in](https://antigravity.google/docs/install/) · [Usage Command](https://antigravity.google/docs/cli/commands/usage))
 
+In a WSL window, Quota Dial runs the Windows Antigravity CLI. If the CLI needs a proxy, set `http.proxy` in your local VS Code User settings. Quota Dial passes it to the CLI on the next quota check.
+
 ## Settings
 
 | Setting | Default | Description |
@@ -63,7 +65,7 @@ Requires Node.js 22 or later:
 
 ```powershell
 npm test
-npm run package -- --out quota-dial-0.3.3.vsix
+npm run package -- --out quota-dial-0.3.4.vsix
 ```
 
 Open this folder in VS Code and press `F5` to launch an Extension Development Host.

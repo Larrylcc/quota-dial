@@ -5,7 +5,7 @@ const { tmpdir } = require('node:os');
 const { dirname, join } = require('node:path');
 const { PassThrough } = require('node:stream');
 const { test } = require('node:test');
-const { AntigravityError, AntigravityMonitor, parseAntigravityUsage, readAntigravityQuota } = require('../src/antigravity');
+const { AntigravityError, AntigravityMonitor, antigravityCliEnv, parseAntigravityUsage, readAntigravityQuota } = require('../src/antigravity');
 const { AppServer, CodexError } = require('../src/app-server');
 const { findCodexExecutable } = require('../src/codex-path');
 const {
@@ -89,20 +89,57 @@ test('Antigravity gates its read-only usage command on the CLI version', async (
   assert.equal(windows.length, 3);
 });
 
-test('Antigravity quota checks suppress the CLI updater in both child processes', async () => {
+test('both Antigravity commands use the VS Code user proxy and suppress the CLI updater', async () => {
   const hostSetting = process.env.AGY_CLI_DISABLE_AUTO_UPDATE;
+  const proxy = 'http://proxy.example.test:3128';
+  const http = { inspect: key => key === 'proxy' ? { globalValue: proxy } : undefined };
   const calls = [];
   await readAntigravityQuota('agy', undefined, async (_executable, args, options) => {
     calls.push(options);
     return { stdout: args[0] === '--version' ? '1.1.11' : AGY_REPORT };
-  });
+  }, http);
 
   assert.equal(calls.length, 2);
   for (const { env, windowsHide } of calls) {
     assert.equal(windowsHide, true);
     assert.equal(env?.AGY_CLI_DISABLE_AUTO_UPDATE, 'true');
+    assert.equal(env.HTTP_PROXY, proxy);
+    assert.equal(env.HTTPS_PROXY, proxy);
   }
   assert.equal(process.env.AGY_CLI_DISABLE_AUTO_UPDATE, hostSetting);
+});
+
+test('a WSL window uses the local proxy and keeps inherited bypasses and case variants consistent', () => {
+  const proxy = 'http://local.example.test:3128';
+  const remote = 'http://remote.example.test:8080';
+  const settings = {
+    proxy: { globalLocalValue: proxy, globalRemoteValue: remote, globalValue: remote },
+    noProxy: { globalValue: ['.internal.test'] }
+  };
+  const inherited = Object.freeze({ http_proxy: 'old', Https_Proxy: 'old', no_proxy: 'localhost', PATH: 'cli-bin' });
+  const env = antigravityCliEnv({ inspect: key => settings[key] }, inherited);
+  assert.equal(env.HTTP_PROXY, proxy);
+  assert.equal(env.http_proxy, proxy);
+  assert.equal(env.HTTPS_PROXY, proxy);
+  assert.equal(env.Https_Proxy, proxy);
+  assert.equal(env.NO_PROXY, 'localhost,.internal.test');
+  assert.equal(env.no_proxy, env.NO_PROXY);
+  assert.equal(env.PATH, 'cli-bin');
+});
+
+test('ambient CLI proxy settings survive when the local user proxy is absent or disabled', () => {
+  const inherited = { http_proxy: 'http://shell.example.test:3128', NO_PROXY: 'localhost' };
+  const otherProxy = 'http://elsewhere.example.test:8080';
+  for (const settings of [
+    {},
+    { proxy: { globalValue: '   ' } },
+    { proxy: { workspaceValue: otherProxy } },
+    { proxy: { globalRemoteValue: otherProxy, globalValue: otherProxy } },
+    { proxy: { globalValue: otherProxy }, proxySupport: { globalValue: 'off' } }
+  ]) {
+    const env = antigravityCliEnv({ inspect: key => settings[key] }, inherited);
+    assert.deepEqual(env, { ...inherited, AGY_CLI_DISABLE_AUTO_UPDATE: 'true' });
+  }
 });
 
 test('Antigravity reports a sign-in requirement without exposing command output', async () => {

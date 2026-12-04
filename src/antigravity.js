@@ -89,12 +89,38 @@ function parseAntigravityUsage(stdout) {
   return windows;
 }
 
-async function readAntigravityQuota(executable, signal, execute = runFile) {
+function antigravityCliEnv(httpSettings, parentEnv = process.env) {
+  // agy's background updater can open Windows Terminal even when agy itself is hidden.
+  const env = { ...parentEnv, AGY_CLI_DISABLE_AUTO_UPDATE: 'true' };
+  function localSetting(key) {
+    const setting = httpSettings?.inspect(key);
+    // The CLI runs on the UI host. Some VS Code versions expose separate local and remote user values.
+    if (setting?.globalRemoteValue !== undefined) return setting.globalLocalValue ?? setting.defaultValue;
+    return setting?.globalLocalValue ?? setting?.globalValue ?? setting?.defaultValue;
+  }
+
+  const proxy = localSetting('proxy');
+  if (typeof proxy !== 'string' || !proxy.trim() || localSetting('proxySupport') === 'off') return env;
+
+  const overrides = { HTTP_PROXY: proxy.trim(), HTTPS_PROXY: proxy.trim() };
+  const noProxy = localSetting('noProxy');
+  if (Array.isArray(noProxy) && noProxy.length) {
+    const inherited = Object.entries(env).filter(([key]) => key.toUpperCase() === 'NO_PROXY');
+    overrides.NO_PROXY = [...inherited.map(([, value]) => value), ...noProxy].filter(Boolean).join(',');
+  }
+  // Keep inherited spellings in sync for both case-sensitive and Windows child environments.
+  for (const key of Object.keys(env)) {
+    const name = key.toUpperCase();
+    if (Object.hasOwn(overrides, name)) env[key] = overrides[name];
+  }
+  return Object.assign(env, overrides);
+}
+
+async function readAntigravityQuota(executable, signal, execute = runFile, httpSettings) {
   const options = {
     cwd: homedir(),
     windowsHide: true,
-    // agy's background updater can open Windows Terminal even when agy itself is hidden.
-    env: { ...process.env, AGY_CLI_DISABLE_AUTO_UPDATE: 'true' },
+    env: antigravityCliEnv(httpSettings),
     timeout: 10_000,
     maxBuffer: 1024 * 1024,
     signal
@@ -164,6 +190,7 @@ module.exports = {
   AntigravityError,
   AntigravityMonitor,
   MINIMUM_CLI_VERSION,
+  antigravityCliEnv,
   findAntigravityExecutable,
   parseAntigravityUsage,
   readAntigravityQuota

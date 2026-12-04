@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.4
+
+- Fixed missing Antigravity quotas in WSL windows when the local CLI needs the proxy configured in VS Code. Quota checks now pass the user's proxy and bypass settings to the CLI.
+
 ## 0.3.3
 
 - Redesigned the VS Code Marketplace listing in English with a top link to the Simplified Chinese guide (`README.zh-CN.md`).
